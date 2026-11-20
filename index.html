@@ -329,12 +329,12 @@ const SLA_BRANCHES = [{ key: 'SHALIMARBAGH', label: 'Shalimar Bagh' }, { key: 'S
 const SLA_WINDOW = 15;   // latest dates shown
 const DS_WINDOW = 2;     // days shown on screen, in the image and on the shared page
 const DS_CLEAN_DAY = 5;  // last month's DS Performance data is cleared once the report date reaches the 5th
-const COD_BUCKET_KEYS = ['1', '2', '3', '4-5', '6-30', '>30'];
-const COD_BUCKET_LABELS = ['1 Days', '2 Days', '3 Days', '4-5 Days', '6-30 Days', '>30 Days'];
-// display columns: 6 FE buckets + FE total, then 6 Branch buckets + Branch total
+const COD_BUCKET_KEYS = ['0', '1', '2', '3', '4-5', '6-30', '>30'];
+const COD_BUCKET_LABELS = ['0 Days', '1 Days', '2 Days', '3 Days', '4-5 Days', '6-30 Days', '>30 Days'];
+// display columns: 7 FE buckets (0 to >30 days) + FE total, then 7 Branch buckets + Branch total
 const COD_LABELS = COD_BUCKET_LABELS.concat(['Total'], COD_BUCKET_LABELS, ['Total']);
-const COD_GROUPS = [{ label: 'FE', span: 7 }, { label: 'Branch', span: 7 }];
-const COD_FE_TOTAL = 6, COD_BR_TOTAL = 13;   // indices of the two Total columns within the 14-cell row
+const COD_GROUPS = [{ label: 'FE', span: 8 }, { label: 'Branch', span: 8 }];
+const COD_FE_TOTAL = 7, COD_BR_TOTAL = 15;   // indices of the two Total columns within the 16-cell row
 
 const PERF_VIEWS = ['DELHI NDD', 'DELHI SDD', 'MUMBAI', 'BENGALURU', 'ZONE B'];
 const PERF_REQUIRED = ['Delivery City', 'FE Name', 'Delivery Centre', 'Network Manager', 'Status', 'Reason',
@@ -621,7 +621,7 @@ function codParseDate(v) {
 }
 function codBucket(diff) {
   if (diff == null) return null;
-  if (diff < 1) return '0';       // collected today: never shown in any bucket column, same as the script
+  if (diff < 1) return '0';       // collected / submitted today: shown as the 0 Days column
   if (diff < 2) return '1';
   if (diff < 3) return '2';
   if (diff < 4) return '3';
@@ -669,9 +669,11 @@ function parseCodRows(rows, head) {
     const key = bkey(branch);
     let a = codes.get(key);
     if (!a) { a = { name: branch, city: S(row[C.city]), fe: {}, branch: {} }; codes.set(key, a); }
-    if (rel === 'COD Pending (FE) - OLD' && bucket && bucket !== '0') a.fe[bucket] = (a.fe[bucket] || 0) + amt;
-    if (rel === 'COD Pending (Branch) - OLD' && bucket1 && bucket1 !== '0') a.branch[bucket1] = (a.branch[bucket1] || 0) + amt;
-    if (rel === 'COD Pending (Branch) - NEW' && bucket1 === '1') a.branch['1'] = (a.branch['1'] || 0) + amt;
+    // Day 0 is now shown: FE - NEW (collected today, not yet submitted by the FE) and Branch - NEW (submitted by the FE today)
+    if (rel === 'COD Pending (FE) - OLD' && bucket) a.fe[bucket] = (a.fe[bucket] || 0) + amt;
+    if (rel === 'COD Pending (FE) - NEW' && bucket === '0') a.fe['0'] = (a.fe['0'] || 0) + amt;
+    if (rel === 'COD Pending (Branch) - OLD' && bucket1) a.branch[bucket1] = (a.branch[bucket1] || 0) + amt;
+    if (rel === 'COD Pending (Branch) - NEW' && (bucket1 === '1' || bucket1 === '0')) a.branch[bucket1] = (a.branch[bucket1] || 0) + amt;
   }
   return { kind: 'cod', codes, rows: total, noBranch };
 }
@@ -2490,7 +2492,7 @@ function codCellsFrom(a) {
   return fe.concat([fe.reduce((x, y) => x + y, 0)], br, [br.reduce((x, y) => x + y, 0)]);
 }
 function codSumCells(list) {
-  const sums = new Array(14).fill(0);
+  const sums = new Array(16).fill(0);
   list.forEach(r => r.cells.forEach((v, i) => { sums[i] += v; }));
   return sums;
 }
@@ -2600,7 +2602,7 @@ function codSetChoice(region, key, val) { codChoices[region][key] = val; saveCod
 /* ==========================================================================
    IMAGE
    ========================================================================== */
-const COD_COL_W = [78, 78, 68, 74, 74, 74, 68, 78, 78, 68, 74, 74, 74, 68];
+const COD_COL_W = [70, 78, 78, 68, 74, 74, 74, 68, 70, 78, 78, 68, 74, 74, 74, 68];
 function drawCod(d, withTitle) {
   const S = 3, pad = 14, rowH = 26, headH1 = 24, headH2 = 40, titleH = withTitle ? 38 : 0;
   const mc = document.createElement('canvas').getContext('2d'); mc.font = '13px Arial, Helvetica, sans-serif';
