@@ -310,8 +310,8 @@ const DS_ZONE_KEY = { 'Delhi NCR': 'delhi', 'Mumbai': 'mumbai', 'Zone B': 'zoneb
 const DS_ZONEB_RE = /agra|amritsar|dehradun|jalandhar|kanpur|lucknow|meerut/i;
 const DS_MUMBAI_RE = /andheri|borivali|belapur|chinchpokli|girgaon|kurla|malad|sanpada|santacruz|thane|vasai|vikhroli/i;
 const DS_LABELS = ['TOTAL COUNT', 'IN TAT SLA', 'SAME DAY SLA', 'FASR', 'DEL+VC'];
-/* ---- Mumbai DS Performance, new format: one row per EDD date, Overall (all phases) and SDD (Phase 1) side by side ---- */
-const DSM_REQUIRED = ['PICKED UP TIME', 'DELIVERY PINCODE', 'PAYMENT MODE'];
+/* ---- Mumbai DS Performance, new format: one row per EDD date, Overall (all phases) and SDD (Phase 1 + Phase 2) side by side ---- */
+const DSM_REQUIRED = ['WAREHOUSE ORDER DATE', 'WAREHOUSE ORDER TIME', 'DELIVERY PINCODE', 'PAYMENT MODE'];
 // delivery pincode -> phase, from SDD_MUMBAI_SHIPROCKET_29-Sep-26.xlsx (Phase 1 = same-day SDD, Phase 2/3 = next day)
 const DSM_PHASE = {"400096":2,"400099":1,"400069":1,"400060":3,"400059":3,"400093":1,"400058":2,"401101":3,"400068":2,"401107":2,"400614":2,"410209":3,"410218":3,"400706":2,"410210":3,"400012":1,"400013":3,"400011":1,"400010":2,"400025":3,"400033":1,"400031":2,"400014":2,"400015":3,"400027":1,"400004":1,"400009":1,"400002":2,"400003":2,"400007":1,"400034":1,"400006":1,"400026":3,"400036":1,"400023":3,"400032":3,"400039":3,"400038":3,"400074":3,"400085":3,"400075":3,"400089":2,"400088":3,"400077":3,"400019":3,"400024":1,"400070":2,"400094":3,"400022":2,"400062":2,"400090":2,"400104":1,"400064":1,"400101":3,"400097":2,"400067":1,"400710":2,"400703":1,"400705":3,"400708":3,"400701":3,"400709":1,"400055":1,"400051":3,"400050":2,"400054":1,"400052":1,"400057":1,"400056":1,"400049":1,"400098":2,"400029":2,"400602":1,"400603":1,"400608":1,"400081":1,"400606":1,"400605":2,"400610":1,"400604":1,"400601":1,"400615":1,"400607":1,"400078":3,"400080":3,"400086":3,"400083":1,"400076":2,"400042":2,"400079":1,"400084":3,"400082":3};
 const DSM_LABELS = ['Total Load', 'SLA', 'PPD FASR', 'COD FASR', 'Del+VC'];
@@ -329,12 +329,12 @@ const SLA_BRANCHES = [{ key: 'SHALIMARBAGH', label: 'Shalimar Bagh' }, { key: 'S
 const SLA_WINDOW = 15;   // latest dates shown
 const DS_WINDOW = 2;     // days shown on screen, in the image and on the shared page
 const DS_CLEAN_DAY = 5;  // last month's DS Performance data is cleared once the report date reaches the 5th
-const COD_BUCKET_KEYS = ['0', '1', '2', '3', '4-5', '6-30', '>30'];
-const COD_BUCKET_LABELS = ['0 Days', '1 Days', '2 Days', '3 Days', '4-5 Days', '6-30 Days', '>30 Days'];
-// display columns: 7 FE buckets (0 to >30 days) + FE total, then 7 Branch buckets + Branch total
+const COD_BUCKET_KEYS = ['1', '2', '3', '4-5', '6-30', '>30'];
+const COD_BUCKET_LABELS = ['1 Days', '2 Days', '3 Days', '4-5 Days', '6-30 Days', '>30 Days'];
+// display columns: 6 FE buckets + FE total, then 6 Branch buckets + Branch total
 const COD_LABELS = COD_BUCKET_LABELS.concat(['Total'], COD_BUCKET_LABELS, ['Total']);
-const COD_GROUPS = [{ label: 'FE', span: 8 }, { label: 'Branch', span: 8 }];
-const COD_FE_TOTAL = 7, COD_BR_TOTAL = 15;   // indices of the two Total columns within the 16-cell row
+const COD_GROUPS = [{ label: 'FE', span: 7 }, { label: 'Branch', span: 7 }];
+const COD_FE_TOTAL = 6, COD_BR_TOTAL = 13;   // indices of the two Total columns within the 14-cell row
 
 const PERF_VIEWS = ['DELHI NDD', 'DELHI SDD', 'MUMBAI', 'BENGALURU', 'ZONE B'];
 const PERF_REQUIRED = ['Delivery City', 'FE Name', 'Delivery Centre', 'Network Manager', 'Status', 'Reason',
@@ -621,7 +621,7 @@ function codParseDate(v) {
 }
 function codBucket(diff) {
   if (diff == null) return null;
-  if (diff < 1) return '0';       // collected / submitted today: shown as the 0 Days column
+  if (diff < 1) return '0';       // collected today: never shown in any bucket column, same as the script
   if (diff < 2) return '1';
   if (diff < 3) return '2';
   if (diff < 4) return '3';
@@ -669,11 +669,9 @@ function parseCodRows(rows, head) {
     const key = bkey(branch);
     let a = codes.get(key);
     if (!a) { a = { name: branch, city: S(row[C.city]), fe: {}, branch: {} }; codes.set(key, a); }
-    // Day 0 is now shown: FE - NEW (collected today, not yet submitted by the FE) and Branch - NEW (submitted by the FE today)
-    if (rel === 'COD Pending (FE) - OLD' && bucket) a.fe[bucket] = (a.fe[bucket] || 0) + amt;
-    if (rel === 'COD Pending (FE) - NEW' && bucket === '0') a.fe['0'] = (a.fe['0'] || 0) + amt;
-    if (rel === 'COD Pending (Branch) - OLD' && bucket1) a.branch[bucket1] = (a.branch[bucket1] || 0) + amt;
-    if (rel === 'COD Pending (Branch) - NEW' && (bucket1 === '1' || bucket1 === '0')) a.branch[bucket1] = (a.branch[bucket1] || 0) + amt;
+    if (rel === 'COD Pending (FE) - OLD' && bucket && bucket !== '0') a.fe[bucket] = (a.fe[bucket] || 0) + amt;
+    if (rel === 'COD Pending (Branch) - OLD' && bucket1 && bucket1 !== '0') a.branch[bucket1] = (a.branch[bucket1] || 0) + amt;
+    if (rel === 'COD Pending (Branch) - NEW' && bucket1 === '1') a.branch['1'] = (a.branch['1'] || 0) + amt;
   }
   return { kind: 'cod', codes, rows: total, noBranch };
 }
@@ -761,14 +759,15 @@ function parseDsRows(rows, head) {
   return { kind: 'ds', date: reportDateMs != null ? dsDateSlug(reportDateMs) : null, franchises, rows: total, excluded };
 }
 
-/* ---- Mumbai DS Performance (new format). The system EDD is not used: EDD is rebuilt from PICKED UP TIME and the pincode's phase.
-   Phase 1 (SDD): pickup up to 12:00 -> same day, after 12:00 -> next day.
-   Phase 2/3:     pickup before 19:00 -> pickup date + 1, from 19:00 -> pickup date + 2.
+/* ---- Mumbai DS Performance (new format). The system EDD is not used: EDD is rebuilt from WAREHOUSE ORDER DATE + WAREHOUSE ORDER TIME and the pincode's phase.
+   Phase 1 and Phase 2: order up to 12:00 -> same day, after 12:00 -> next day.
+   Phase 3:             order before 19:00 -> order date + 1, from 19:00 to midnight -> order date + 2.
+   A pincode that is not in the phase sheet follows the Phase 3 rule.
    SLA = first attempt on or before the EDD date; PPD/COD FASR (delivered on the first-attempt date) are measured on those on-time attempted orders; Del+VC = delivered or VC at any time / all orders. ---- */
 function dsmBlank() { return { total: 0, ok: 0, ppdDen: 0, ppdNum: 0, codDen: 0, codNum: 0, vc: 0 }; }
 function parseDsMumbaiRows(rows, head) {
   const col = n => head.indexOf(n.toLowerCase());
-  const C = { awb: col('AWB NO'), fr: col('FRANCHISEE'), pick: col('PICKED UP TIME'), pin: col('DELIVERY PINCODE'), pay: col('PAYMENT MODE'),
+  const C = { awb: col('AWB NO'), fr: col('FRANCHISEE'), wdate: col('WAREHOUSE ORDER DATE'), wtime: col('WAREHOUSE ORDER TIME'), pin: col('DELIVERY PINCODE'), pay: col('PAYMENT MODE'),
     fa: col('FIRST ATTEMPT'), faDate: col('FIRST ATTEMPT DATE'), deliv: col('DELIVERED'), delDate: col('DELIVERED DATE'), undel: col('UNDELIVERED TYPE'),
     edd: col('EDD DATE'), ord: col('CALCULATED ORDER DATE') };
   const S = v => (v == null ? '' : String(v).trim());
@@ -781,8 +780,8 @@ function parseDsMumbaiRows(rows, head) {
   }
   if (!seen) return null;
   // The spreadsheet library can hand back date cells a few seconds off in some time zones (in India they arrive 10 s early). The
-  // date-only columns are exact midnights, so they show how far off the reading is; undo that for the pickup time, because a
-  // pickup at 19:00:00 must not be read as 18:59:50 (it would get the wrong EDD).
+  // date-only columns are exact midnights, so they show how far off the reading is; undo that for the order time, because an
+  // order at 12:00:00 or 19:00:00 must not be read a few seconds early (it would get the wrong EDD).
   let shift = 0;
   [C.edd, C.ord].forEach(ci => {
     if (shift || ci < 0) return;
@@ -793,9 +792,10 @@ function parseDsMumbaiRows(rows, head) {
     }
     if (seenSec.length) { seenSec.sort((a, b) => a - b); const med = seenSec[seenSec.length >> 1]; if (Math.abs(med) <= 900) shift = med; }
   });
-  const pickTime = v => {
-    if (v instanceof Date) { if (isNaN(v.getTime())) return null; return Math.round((Date.UTC(v.getFullYear(), v.getMonth(), v.getDate(), v.getHours(), v.getMinutes(), v.getSeconds()) + v.getMilliseconds() - shift * 1000) / 1000) * 1000; }
-    return slaParseTS(v);
+  const orderSec = v => {                                                  // warehouse order time as seconds of the day
+    if (v == null || v === '') return null;
+    if (v instanceof Date) { if (isNaN(v.getTime())) return null; const x = Math.round(v.getHours() * 3600 + v.getMinutes() * 60 + v.getSeconds() + v.getMilliseconds() / 1000 - shift); return ((x % 86400) + 86400) % 86400; }
+    const t = dsTimeOfDay(v); return t == null ? null : Math.round(t / 1000);
   };
   const days = {}, unmapped = {};
   let total = 0, excluded = 0, noPickup = 0, unmappedN = 0;
@@ -803,14 +803,13 @@ function parseDsMumbaiRows(rows, head) {
     const row = rows[r]; if (!row || !row.length) continue;
     total++;
     if (!S(row[C.awb])) { excluded++; continue; }
-    const pickMs = pickTime(row[C.pick]);
-    if (pickMs == null) { noPickup++; continue; }                          // no pickup time, so no EDD can be made
+    const dMs = codParseDate(row[C.wdate]), sec = orderSec(row[C.wtime]);
+    if (dMs == null || sec == null) { noPickup++; continue; }              // no warehouse order date/time, so no EDD can be made
     const pin = S(row[C.pin]).replace(/\.0+$/, '');
     const ph = DSM_PHASE[pin] || 0;
     if (!ph) { unmappedN++; unmapped[pin || '(blank)'] = (unmapped[pin || '(blank)'] || 0) + 1; }   // not in the phase sheet: treated as next-day, Overall only
-    const sec = slaSecOfDay(pickMs), day0 = slaDateOnly(pickMs);
-    const add = ph === 1 ? (sec <= 43200 ? 0 : 1) : (sec < 68400 ? 1 : 2);
-    const eddMs = day0 + add * 86400000, iso = slaDateSlug(eddMs);
+    const add = (ph === 1 || ph === 2) ? (sec <= 43200 ? 0 : 1) : (sec < 68400 ? 1 : 2);   // phase 1/2: 12 pm cut-off; phase 3 (and unmapped): 7 pm cut-off
+    const eddMs = dMs + add * 86400000, iso = slaDateSlug(eddMs);
     const faMs = S(row[C.fa]) === 'Yes' ? codParseDate(row[C.faDate]) : null;
     const ok = faMs != null && faMs <= eddMs;                              // attempted on or before the EDD date
     const pay = S(row[C.pay]).toUpperCase().replace(/[^A-Z]/g, '');
@@ -821,8 +820,8 @@ function parseDsMumbaiRows(rows, head) {
     const delivered = anyDel && (C.delDate < 0 || (faMs != null && codParseDate(row[C.delDate]) === faMs));
     const vc = anyDel || (dv === 'No' && S(row[C.undel]) === 'Verified');
     let day = days[iso]; if (!day) { day = { recs: {} }; days[iso] = day; }
-    // one compact record per AWB: 1 on-time attempt, 2 prepaid, 4 COD, 8 delivered on the first-attempt date, 16 delivered or VC, 32 phase 1 (SDD)
-    day.recs[S(row[C.awb])] = (ok ? 1 : 0) | (pay === 'PREPAID' ? 2 : 0) | (pay === 'COD' ? 4 : 0) | (delivered ? 8 : 0) | (vc ? 16 : 0) | (ph === 1 ? 32 : 0);
+    // one compact record per AWB: 1 on-time attempt, 2 prepaid, 4 COD, 8 delivered on the first-attempt date, 16 delivered or VC, 32 phase 1 or 2 (SDD)
+    day.recs[S(row[C.awb])] = (ok ? 1 : 0) | (pay === 'PREPAID' ? 2 : 0) | (pay === 'COD' ? 4 : 0) | (delivered ? 8 : 0) | (vc ? 16 : 0) | ((ph === 1 || ph === 2) ? 32 : 0);
   }
   Object.keys(days).forEach(iso => {
     const day = days[iso]; day.all = dsmBlank(); day.sdd = dsmBlank();
@@ -2492,7 +2491,7 @@ function codCellsFrom(a) {
   return fe.concat([fe.reduce((x, y) => x + y, 0)], br, [br.reduce((x, y) => x + y, 0)]);
 }
 function codSumCells(list) {
-  const sums = new Array(16).fill(0);
+  const sums = new Array(14).fill(0);
   list.forEach(r => r.cells.forEach((v, i) => { sums[i] += v; }));
   return sums;
 }
@@ -2602,7 +2601,7 @@ function codSetChoice(region, key, val) { codChoices[region][key] = val; saveCod
 /* ==========================================================================
    IMAGE
    ========================================================================== */
-const COD_COL_W = [70, 78, 78, 68, 74, 74, 74, 68, 70, 78, 78, 68, 74, 74, 74, 68];
+const COD_COL_W = [78, 78, 68, 74, 74, 74, 68, 78, 78, 68, 74, 74, 74, 68];
 function drawCod(d, withTitle) {
   const S = 3, pad = 14, rowH = 26, headH1 = 24, headH2 = 40, titleH = withTitle ? 38 : 0;
   const mc = document.createElement('canvas').getContext('2d'); mc.font = '13px Arial, Helvetica, sans-serif';
@@ -2749,8 +2748,19 @@ function dsCleanupOldMonth(latestDate) {
 
 /* ---- Mumbai (new format) history: date -> { all, sdd } counts, kept in this browser like the other DS data ---- */
 let dsmHistory = { days: {} };
-function loadDsm() { dsmHistory = { days: {} }; try { const sv = JSON.parse(lsGet(nsKey(DSM_HKEY)) || 'null'); if (sv && sv.days) dsmHistory = sv; } catch (e) {} }
-function saveDsm() { lsSet(nsKey(DSM_HKEY), JSON.stringify(dsmHistory)); }
+const DSM_RULE = 3;   // 3 = EDD from the warehouse order date/time, SDD = Phase 1 + Phase 2. Days saved under an earlier rule number are forgotten once.
+let dsmCleared = 0;
+function loadDsm() {
+  dsmHistory = { days: {}, rule: DSM_RULE }; dsmCleared = 0;
+  try {
+    const sv = JSON.parse(lsGet(nsKey(DSM_HKEY)) || 'null');
+    if (sv && sv.days) {
+      if (sv.rule === DSM_RULE) dsmHistory = sv;
+      else { dsmCleared = Object.keys(sv.days).length; lsDel(nsKey(DSM_HKEY)); if (dsmCleared) setTimeout(() => toast('Mumbai DS Performance rules changed (EDD from warehouse order time, SDD = Phase 1 + 2). The ' + dsmCleared + ' earlier days were cleared. Upload the Mumbai files again from the date you want.'), 1500); }
+    }
+  } catch (e) {}
+}
+function saveDsm() { dsmHistory.rule = DSM_RULE; lsSet(nsKey(DSM_HKEY), JSON.stringify(dsmHistory)); }
 const dsmFile = () => state.files.find(f => f.kind === 'dsm' && f.dsm);
 function dsmHasHistory() { return Object.keys(dsmHistory.days).length > 0; }
 function dsmDoneDates() { const t = todayISO(); return Object.keys(dsmHistory.days).filter(d => d < t).sort(); }   // a day still running is held back until it is over
@@ -2783,7 +2793,7 @@ function applyDsmFile() {
   saveDsm();
   const p = f.dsm, ds = p.dates;
   let msg = f.name + ': Mumbai loaded, ' + ds.length + ' EDD dates' + (ds.length ? ' (' + fmtDateLong(ds[0]) + ' to ' + fmtDateLong(ds[ds.length - 1]) + ')' : '') + '.';
-  if (p.noPickup) msg += ' ' + p.noPickup + ' orders with no pickup time were left out.';
+  if (p.noPickup) msg += ' ' + p.noPickup + ' orders with no warehouse order date/time were left out.';
   if (p.unmappedN) msg += ' ' + p.unmappedN + ' orders had a pincode that is not in the phase sheet (' + Object.keys(p.unmapped).slice(0, 4).join(', ') + '), counted as next-day in Overall only.';
   if (merged) msg += ' ' + merged + ' dates merged with earlier files by AWB.';
   if (moved) msg += ' ' + moved + ' AWBs moved to a new date because this file puts them on a different EDD.';
@@ -3024,7 +3034,7 @@ function renderDs() {
 
   html += DS_ZONES.map((zone, zi) => {
     const has = dsZoneHasRows(zone, dates);
-    return '<section class="panel" aria-label="' + esc(zone) + ' table"><div class="phead"><h2>' + esc(zone) + (zone === 'Mumbai' && dsmActive() ? '<span class="meta">EDD from pickup time &middot; latest ' + DSM_WINDOW + ' finished days &middot; SDD = Phase 1</span>' : '') + '</h2><div class="pact">' +
+    return '<section class="panel" aria-label="' + esc(zone) + ' table"><div class="phead"><h2>' + esc(zone) + (zone === 'Mumbai' && dsmActive() ? '<span class="meta">EDD from warehouse order time &middot; latest ' + DSM_WINDOW + ' finished days &middot; SDD = Phase 1 + 2</span>' : '') + '</h2><div class="pact">' +
       (has ? '<button class="btn small" data-dssave="' + zi + '">Save image</button><button class="btn small" data-dscopy="' + zi + '">Copy image</button>' +
         (anyShare ? '<button class="btn small" data-dsshare="' + zi + '">Share&hellip;</button>' : '') : '') +
       '</div></div>' + (has ? (zone === 'Mumbai' && dsmActive() ? dsmTableHTML(dsmData()) : dsMultiTable(zone, dates)) : '<div class="empty"><b>No ' + esc(zone) + ' data yet</b>None of the dates shown has a ' + esc(zone) + ' dark store in the file.</div>') + '</section>';
