@@ -726,7 +726,7 @@ function parseDsRows(rows, head) {
     if (!name) continue;
     const key = bkey(name);
     let a = franchises.get(key);
-    if (!a) { a = { name, city: S(row[C.city]), before: dsBlankAgg(), overall: dsBlankAgg() }; franchises.set(key, a); }
+    if (!a) { a = { name, city: S(row[C.city]), before: dsBlankAgg(), overall: dsBlankAgg(), beforeD: dsBlankAgg(), overallD: dsBlankAgg() }; franchises.set(key, a); }   // beforeD / overallD = the Delhi NCR rules
 
     const faYes = S(row[C.fa]) === 'Yes';
     const sdaYes = S(row[C.sda]) === 'Yes';
@@ -748,15 +748,32 @@ function parseDsRows(rows, head) {
       if (fd != null) inTat = fd === codParseDate(row[C.ordDate]);
     }
 
-    const bump = agg => {
+    // Delhi NCR only (kept next to the normal numbers; the zone is picked later):
+    //  - In TAT: an order with 0 TAT hours is judged on 2 hours (2 stays 2, 4 stays 4)
+    //  - Before cut-off: only orders with TAT hours 2 or 4 (up to 4), plus 0-hour orders the file itself puts before the cut-off; all else is after the cut-off
+    let inTatD = inTat;
+    const hrsRaw = C.hrs >= 0 ? S(row[C.hrs]) : '';
+    const hrsN = hrsRaw === '' ? null : Number(hrsRaw);
+    if (tatType === 'Hrs' && hrsN === 0) {
+      const ft = dsTimeOfDay(row[C.faTime]);
+      inTatD = false;
+      if (ft != null) {
+        const fd = codParseDate(row[C.faDate]), ot = dsTimeOfDay(row[C.ordTime]), od = codParseDate(row[C.ordDate]);
+        if (fd != null && ot != null && od != null) inTatD = ((fd + ft) - (od + ot)) / 3600000 < 2;
+      }
+    }
+    const beforeDelhi = hrsN != null && !isNaN(hrsN) && ((hrsN > 0 && hrsN <= 4) || (hrsN === 0 && S(row[C.cutoff]) === 'Before cut-off'));
+    const bump = (agg, tat) => {
       agg.total++;
-      if (inTat) agg.inTat++;
+      if (tat) agg.inTat++;
       if (sdaYes) agg.sameDay++;
       if (delOrVC) agg.delivVC++;      // Del+VC: delivered or VC at any time, out of ALL orders
       if (faYes) { agg.attempt++; if (delOnFa) agg.deliv++; }
     };
-    bump(a.overall);
-    if (S(row[C.cutoff]) === 'Before cut-off') bump(a.before);
+    bump(a.overall, inTat);
+    if (S(row[C.cutoff]) === 'Before cut-off') bump(a.before, inTat);
+    bump(a.overallD, inTatD);
+    if (beforeDelhi) bump(a.beforeD, inTatD);
   }
   return { kind: 'ds', date: reportDateMs != null ? dsDateSlug(reportDateMs) : null, franchises, rows: total, excluded };
 }
@@ -1246,7 +1263,7 @@ function parseAny(buf, name) {
   }
   if (!rows.length) throw new Error('The sheet is empty.');
   const head = rows[0].map(h => String(h == null ? '' : h).trim().toLowerCase());
-  if (head[0] === 'chk' && head[1] === 'pincode' && head[2] === 'branch' && head[3] === 'city') return parsePinDash(rows, head);
+  if (head[0] === 'chk' && head[1] === 'pincode' && head[2] === 'branch' && (head[3] === 'city' || head[3] === '')) return parsePinDash(rows, head);   // the City column header may be left blank
   const missing = list => list.filter(c => head.indexOf(c.toLowerCase()) < 0);
   const mc = missing(COD_NEEDED), mp = missing(PERF_REQUIRED), mo = missing(OFD_REQUIRED), md = missing(DS_REQUIRED), mf = missing(FE_REQUIRED), ms = missing(SLA_REQUIRED), mop = missing(OFDP_REQUIRED);
   if (!mc.length) return parseCodRows(rows, head);
@@ -2896,7 +2913,7 @@ function applyDsFile() {
   const date = f.ds.date;
   const franchises = {};
   f.ds.franchises.forEach((a, key) => {
-    franchises[key] = { before: a.before, overall: a.overall };
+    franchises[key] = { before: a.before, overall: a.overall, beforeD: a.beforeD, overallD: a.overallD };
     if (!dsKnown[key]) {
       dsKnown[key] = { name: a.name, city: a.city };
       if (dsIsTest(a.name)) dsChoices[key] = 'exclude';   // SOP \u00a76.3: excluded entirely by default, still shown in the tray
@@ -2945,7 +2962,9 @@ function dsDay(zone, date) {
   Object.keys(day.franchises).forEach(key => {
     if (dsZoneFor(key) !== zone) return;
     const f = day.franchises[key];
-    rows.push({ key, name: (dsKnown[key] || {}).name || key, before: dsMetricsFrom(f.before), overall: dsMetricsFrom(f.overall), _b: f.before, _o: f.overall });
+    // Delhi NCR uses its own before-cut-off and In TAT rules (days saved before this rule existed have no such numbers and keep the old ones)
+    const fb = zone === 'Delhi NCR' && f.beforeD ? f.beforeD : f.before, fo = zone === 'Delhi NCR' && f.overallD ? f.overallD : f.overall;
+    rows.push({ key, name: (dsKnown[key] || {}).name || key, before: dsMetricsFrom(fb), overall: dsMetricsFrom(fo), _b: fb, _o: fo });
   });
   rows.sort((a, b) => a.name.localeCompare(b.name));
   return {
