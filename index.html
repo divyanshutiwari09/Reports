@@ -322,10 +322,10 @@ const DS_COL_W = [72, 68, 78, 60, 64];
 const DSO_EXTRA = ['STATUS', 'PACKED', 'OFD', 'ATTEMPT COMPLIANCE', 'EDD TIME'];
 const FE_REQUIRED = ['DATE', 'DELIVERY CENTRE', 'PAYOUT TYPE', 'ALLOCATED ROUTE', 'ACTUAL ROUTE', 'TOTAL DELIVERY', 'OUT OF TAT DELIVERY'];
 const SLA_REQUIRED = ['REACHED_HUB_TIMESTAMP', 'ATTEMPT 1 TIME', 'DELIVERED_TIMESTAMP', 'OUT_FOR_DELIVERY_TIMESTAMP', 'OTP_VERIFIED_TIMESTAMP', 'CANCELLED_TIMESTAMP', 'PAYMENT TYPE', 'ARRIVED AT WAREHOUSE', 'DEST WAREHOUSE'];
-// Only these five branches are reported; any other DEST WAREHOUSE is ignored. A branch matches when its DEST WAREHOUSE
+// Only these four branches are reported; any other DEST WAREHOUSE is ignored. A branch matches when its DEST WAREHOUSE
 // starts with the key (spaces, underscores and case ignored), so 'Shalimar Bagh_ND_PD' and a renamed suffix both work.
 const SLA_BRANCHES = [{ key: 'SHALIMARBAGH', label: 'Shalimar Bagh' }, { key: 'SANTNAGAR', label: 'Sant Nagar' },
-  { key: 'PAHARGANJ', label: 'Paharganj' }, { key: 'DAYALBAGH', label: 'Dayal Bagh' }, { key: 'CHEEMACHOWK', label: 'Cheema Chowk' }];
+  { key: 'CHEEMACHOWK', label: 'Cheema Chowk' }, { key: 'DHYANCHAND', label: 'Dhyanchand' }];
 const SLA_WINDOW = 15;   // latest dates shown
 const DS_WINDOW = 2;     // days shown on screen, in the image and on the shared page
 const DS_CLEAN_DAY = 5;  // last month's DS Performance data is cleared once the report date reaches the 5th
@@ -1030,7 +1030,7 @@ function parseSlaRows(rows, head) {
     const row = rows[r]; if (!row || !row.length) continue;
     const radMs = slaParseTS(row[C.rad]); if (radMs == null) continue;    // every metric is keyed off RAD (reached-hub) being present
     const dk = bkey(S(row[C.dest]));
-    const br = branches.find(x => dk.indexOf(x.key) === 0);               // null = not one of the five branches
+    const br = branches.find(x => dk.indexOf(x.key) === 0);               // null = not one of the four branches
     totalAll++;
     const radDate = slaDateOnly(radMs), iso = slaDateSlug(radDate);
     const att1Ms = slaParseTS(row[C.att1]);
@@ -1063,14 +1063,14 @@ function parseSlaRows(rows, head) {
         if (sec < 34200) a.ofd930++;      // 9*3600+30*60
       }
     };
+    if (!br) { other++; continue; }                                        // any other DEST WAREHOUSE is left out of the rows and of the Total
     let dayAll = all.days.get(iso); if (!dayAll) { dayAll = slaBlank(); all.days.set(iso, dayAll); }
     bump(dayAll);
-    if (!br) { other++; continue; }
     total++; br.total++; branchDates.add(iso);
     let day = br.days.get(iso); if (!day) { day = slaBlank(); br.days.set(iso, day); }
     bump(day);
   }
-  if (!total) throw new Error('No rows for Shalimar Bagh, Sant Nagar, Paharganj, Dayal Bagh or Cheema Chowk (DEST WAREHOUSE) with a REACHED_HUB_TIMESTAMP date were found.');
+  if (!total) throw new Error('No rows for Shalimar Bagh, Sant Nagar, Cheema Chowk or Dhyanchand (DEST WAREHOUSE) with a REACHED_HUB_TIMESTAMP date were found.');
   return { kind: 'sla', branches, all, total, totalAll, other, dates: Array.from(branchDates).sort(), rows: total };
 }
 function slaMetrics(a) {
@@ -3793,7 +3793,7 @@ async function downloadFeExcel() {
    already covers a full rolling month and fully replaces the one before it)
    ========================================================================== */
 // Two pages, one image each: same-day numbers and matured numbers. Rows are metric blocks (SLA, PPD FASR, COD FASR,
-// Del+VC, Load), each listing the five branches, then a Total block over every row whatever the DEST WAREHOUSE.
+// Del+VC, Load), each listing the four branches, then a Total block over every row whatever the DEST WAREHOUSE.
 const SLA_PAGES = [
   { id: 'same', tag: 'Same day', title: 'Daily SLA / FASR \u2013 Same day', cols: [1, 2, 3, 4, 0], labels: ['SLA', 'PPD FASR', 'COD FASR', 'Del+VC', 'Load'] },
   { id: 'mat', tag: 'Matured', title: 'Daily SLA / FASR \u2013 Matured', cols: [7, 8, 9, 10, 0], labels: ['SLA Matured', 'PPD FASR Matured', 'COD FASR Matured', 'Del+VC Matured', 'Load'] }
@@ -3818,7 +3818,7 @@ function computeSla(pageId) {
   const tm = metrics(p.all.days);
   const blocks = pg.cols.map((ci, k) => ({ label: pg.labels[k], rows: bm.map(b => ({ label: b.label, ci, cells: b.m.map(x => (x ? x[ci] : null)) })) }));
   const totalBlock = { label: 'Total', total: true, rows: pg.cols.map((ci, k) => ({ label: pg.labels[k], ci, cells: tm.map(x => (x ? x[ci] : null)) })) };
-  // Heat colours: each % metric is scaled across its five branches, all dates and the Total row, so branches are
+  // Heat colours: each % metric is scaled across its four branches, all dates and the Total row, so branches are
   // comparable; Load is scaled along each row (branches and the total differ a lot in size).
   blocks.forEach((bl, k) => {
     const ci = bl.rows[0].ci, tr = totalBlock.rows[k];
@@ -3840,7 +3840,7 @@ function slaTableHTML(d) {
 function renderSla() {
   const host = $('#results');
   const f = slaFile();
-  if (!f) { host.innerHTML = '<div class="panel"><div class="empty"><b>No SLA/FASR/OFD data yet</b>Drop the raw daily CSV/XLSX. Only Shalimar Bagh, Sant Nagar, Paharganj, Dayal Bagh and Cheema Chowk (DEST WAREHOUSE) are used, for the latest ' + SLA_WINDOW + ' dates.</div></div>'; return; }
+  if (!f) { host.innerHTML = '<div class="panel"><div class="empty"><b>No SLA/FASR/OFD data yet</b>Drop the raw daily CSV/XLSX. Only Shalimar Bagh, Sant Nagar, Cheema Chowk and Dhyanchand (DEST WAREHOUSE) are used, for the latest ' + SLA_WINDOW + ' dates.</div></div>'; return; }
   const anyShare = canShareFiles();
   let html = '';
   SLA_PAGES.forEach((pg, i) => {
