@@ -880,7 +880,7 @@ function dsoBlank() { return { total: 0, att: 0, breach: 0, pack: 0, onTime: 0, 
 function parseDsOfdRows(rows, head, st) {
   const col = n => head.indexOf(n.toLowerCase());
   const C = { fr: col('FRANCHISEE'), status: col('STATUS'), fa: col('FIRST ATTEMPT'), eddDate: col('EDD DATE'), eddTime: col('EDD TIME'),
-    packed: col('PACKED'), comp: col('ATTEMPT COMPLIANCE'), sda: col('SAME DAY ATTEMPT'), ofd: col('OFD'), del: col('DELIVERED'), cutoff: col('CUT-OFF CATEGORY') };
+    packed: col('PACKED'), comp: col('ATTEMPT COMPLIANCE'), sda: col('SAME DAY ATTEMPT'), ofd: col('OFD'), del: col('DELIVERED'), cutoff: col('CUT-OFF CATEGORY'), hrs: col('HRS') };
   const S = v => (v == null ? '' : String(v).trim());
   const cutMs = st.min * 60000;
   const hubs = new Map();
@@ -892,7 +892,7 @@ function parseDsOfdRows(rows, head, st) {
     const name = S(row[C.fr]); if (!name) continue;
     const key = bkey(name);
     let h = hubs.get(key);
-    if (!h) { h = { name, all: dsoBlank(), before: dsoBlank() }; hubs.set(key, h); }
+    if (!h) { h = { name, all: dsoBlank(), before: dsoBlank(), beforeD: dsoBlank() }; hubs.set(key, h); }   // beforeD = the Delhi NCR before-cut-off rule
     const fa = S(row[C.fa]), sda = S(row[C.sda]), ofd = S(row[C.ofd]);
     let breach = false;
     if (fa === 'No' && codParseDate(row[C.eddDate]) === st.todayMs) { const t = dsTimeOfDay(row[C.eddTime]); breach = t != null && t <= cutMs; }
@@ -907,6 +907,11 @@ function parseDsOfdRows(rows, head, st) {
     };
     bump(h.all);
     if (S(row[C.cutoff]) === 'Before cut-off') bump(h.before);
+    // Delhi NCR only: Before cut-off takes the orders with TAT hours 2 or 4 (up to 4), plus 0-hour orders the file itself puts before the cut-off; all else is after the cut-off.
+    // Without an HRS column in the file the file's own Before cut-off is used.
+    const hrsRaw = C.hrs >= 0 ? S(row[C.hrs]) : null, hrsN = hrsRaw == null ? null : (hrsRaw === '' ? NaN : Number(hrsRaw));
+    const beforeDelhi = hrsRaw == null ? S(row[C.cutoff]) === 'Before cut-off' : (!isNaN(hrsN) && ((hrsN > 0 && hrsN <= 4) || (hrsN === 0 && S(row[C.cutoff]) === 'Before cut-off')));
+    if (beforeDelhi) bump(h.beforeD);
   }
   return { date: st.iso, hh: st.hh, mm: st.mm, fromName: st.fromName, hubs, rows: total, skipped };
 }
@@ -3321,7 +3326,7 @@ function computeDso(tabId) {
   const shown = [], hidden = [], fresh = [];
   o.hubs.forEach((h, key) => {
     if (dsoZoneOf(key, h.name) !== tab.zone) return;
-    const item = { key, name: h.name, all: h.all, before: h.before };
+    const item = { key, name: h.name, all: h.all, before: (tab.zone === 'Delhi NCR' && h.beforeD) ? h.beforeD : h.before };   // Delhi NCR uses its own before-cut-off rule
     if (dsoIn(key)) { shown.push(item); if (!(key in dsoChoices) && !ros.has(key)) fresh.push(item); } else hidden.push(item);
   });
   const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
