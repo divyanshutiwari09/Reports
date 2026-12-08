@@ -698,7 +698,7 @@ function parseDsRows(rows, head) {
     fa: col('FIRST ATTEMPT'), faDate: col('FIRST ATTEMPT DATE'), faTime: col('FIRST ATTEMPT TIME'),
     sda: col('SAME DAY ATTEMPT'), deliv: col('DELIVERED'), delDate: col('DELIVERED DATE'), undel: col('UNDELIVERED TYPE'),
     ordDate: col('CALCULATED ORDER DATE'), ordTime: col('CALCULATED ORDER TIME'), eddDate: col('EDD DATE'),
-    tatType: col('TAT TYPE'), hrs: col('HRS')
+    tatType: col('TAT TYPE'), hrs: col('HRS'), comp: col('ATTEMPT COMPLIANCE')
   };
   const S = v => (v == null ? '' : String(v).trim());
 
@@ -751,20 +751,12 @@ function parseDsRows(rows, head) {
     }
 
     // Delhi NCR only (kept next to the normal numbers; the zone is picked later):
-    //  - In TAT: an order with 0 TAT hours is judged on 2 hours (2 stays 2, 4 stays 4)
-    //  - Before cut-off: only orders with TAT hours 2 or 4 (up to 4), plus 0-hour orders the file itself puts before the cut-off; all else is after the cut-off
-    let inTatD = inTat;
+    //  - In TAT: taken straight from the file's ATTEMPT COMPLIANCE column (Yes = in TAT); without that column the normal calculation is kept
+    //  - Before cut-off: only orders whose TAT TYPE is Hrs and whose HRS is 2 or 4 (above 0, up to 4); 0 hours, Days and everything else is after the cut-off
+    const inTatD = C.comp >= 0 ? S(row[C.comp]).toUpperCase() === 'YES' : inTat;
     const hrsRaw = C.hrs >= 0 ? S(row[C.hrs]) : '';
-    const hrsN = hrsRaw === '' ? null : Number(hrsRaw);
-    if (tatType === 'Hrs' && hrsN === 0) {
-      const ft = dsTimeOfDay(row[C.faTime]);
-      inTatD = false;
-      if (ft != null) {
-        const fd = codParseDate(row[C.faDate]), ot = dsTimeOfDay(row[C.ordTime]), od = codParseDate(row[C.ordDate]);
-        if (fd != null && ot != null && od != null) inTatD = ((fd + ft) - (od + ot)) / 3600000 < 2;
-      }
-    }
-    const beforeDelhi = hrsN != null && !isNaN(hrsN) && ((hrsN > 0 && hrsN <= 4) || (hrsN === 0 && S(row[C.cutoff]) === 'Before cut-off'));
+    const hrsN = hrsRaw === '' ? NaN : Number(hrsRaw);
+    const beforeDelhi = tatType === 'Hrs' && !isNaN(hrsN) && hrsN > 0 && hrsN <= 4;
     const bump = (agg, tat) => {
       agg.total++;
       if (tat) agg.inTat++;
@@ -882,7 +874,7 @@ function dsoBlank() { return { total: 0, att: 0, breach: 0, pack: 0, onTime: 0, 
 function parseDsOfdRows(rows, head, st) {
   const col = n => head.indexOf(n.toLowerCase());
   const C = { fr: col('FRANCHISEE'), status: col('STATUS'), fa: col('FIRST ATTEMPT'), eddDate: col('EDD DATE'), eddTime: col('EDD TIME'),
-    packed: col('PACKED'), comp: col('ATTEMPT COMPLIANCE'), sda: col('SAME DAY ATTEMPT'), ofd: col('OFD'), del: col('DELIVERED'), cutoff: col('CUT-OFF CATEGORY'), hrs: col('HRS') };
+    packed: col('PACKED'), comp: col('ATTEMPT COMPLIANCE'), sda: col('SAME DAY ATTEMPT'), ofd: col('OFD'), del: col('DELIVERED'), cutoff: col('CUT-OFF CATEGORY'), hrs: col('HRS'), tat: col('TAT TYPE') };
   const S = v => (v == null ? '' : String(v).trim());
   const cutMs = st.min * 60000;
   const hubs = new Map();
@@ -909,10 +901,11 @@ function parseDsOfdRows(rows, head, st) {
     };
     bump(h.all);
     if (S(row[C.cutoff]) === 'Before cut-off') bump(h.before);
-    // Delhi NCR only: Before cut-off takes the orders with TAT hours 2 or 4 (up to 4), plus 0-hour orders the file itself puts before the cut-off; all else is after the cut-off.
+    // Delhi NCR only: Before cut-off takes only orders whose TAT TYPE is Hrs and whose HRS is 2 or 4 (above 0, up to 4); 0 hours, Days and all else are after the cut-off.
     // Without an HRS column in the file the file's own Before cut-off is used.
     const hrsRaw = C.hrs >= 0 ? S(row[C.hrs]) : null, hrsN = hrsRaw == null ? null : (hrsRaw === '' ? NaN : Number(hrsRaw));
-    const beforeDelhi = hrsRaw == null ? S(row[C.cutoff]) === 'Before cut-off' : (!isNaN(hrsN) && ((hrsN > 0 && hrsN <= 4) || (hrsN === 0 && S(row[C.cutoff]) === 'Before cut-off')));
+    const isHrsType = C.tat < 0 || S(row[C.tat]) === 'Hrs';
+    const beforeDelhi = hrsRaw == null ? S(row[C.cutoff]) === 'Before cut-off' : (isHrsType && !isNaN(hrsN) && hrsN > 0 && hrsN <= 4);
     if (beforeDelhi) bump(h.beforeD);
   }
   return { date: st.iso, hh: st.hh, mm: st.mm, fromName: st.fromName, hubs, rows: total, skipped };
