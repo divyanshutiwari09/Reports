@@ -260,6 +260,7 @@ const REPORTS = [
   { id: 'ds',   name: 'DS Performance' },
   { id: 'dso',  name: 'DS OFD' },
   { id: 'fe',   name: 'FE Dashboard' },
+  { id: 'bkt',  name: 'FE Delivery Bucket' },
   { id: 'sla',  name: 'SLA/FASR/OFD' },
   { id: 'ofdp', name: 'OFD Done/Report Pending' },
   { id: 'pin',  name: 'Pincode dashboard' }
@@ -358,6 +359,7 @@ const state = {
   pview: 'DELHI NDD', // performance view on screen
   cregion: 'DELHI',   // COD Pendency region on screen
   dsoTab: 'delhi',    // DS OFD tab on screen
+  bktTab: 'Delhi',    // FE Delivery Bucket city on screen
   feTab: 'trips',     // FE Dashboard tab on screen
   showTitle: true,
   showFix: false,
@@ -1253,6 +1255,15 @@ function parseAny(buf, name) {
     rows = csvToRows(text);
   } else {
     const names = XLSX.read(buf, { type: 'array', bookSheets: true }).SheetNames;
+    const sumName = names.find(nm => String(nm).trim().toLowerCase() === 'summary');
+    if (sumName) {   // payout file: FE Delivery Bucket reads the SUMMARY sheet
+      const wbS = XLSX.read(buf, { type: 'array', dense: true, cellDates: true, sheets: sumName, cellStyles: false, cellNF: false, cellText: false, cellHTML: false });
+      const rs = wbS.Sheets[sumName] ? XLSX.utils.sheet_to_json(wbS.Sheets[sumName], { header: 1, raw: true, defval: null }) : [];
+      if (rs.length) {
+        const hs = rs[0].map(h => String(h == null ? '' : h).trim().toLowerCase());
+        if (BKT_REQUIRED.every(c => hs.indexOf(c.toLowerCase()) >= 0)) return parseBktRows(rs, hs);
+      }
+    }
     if (names.indexOf('Sheet1') >= 0 && names.indexOf('Sheet2') >= 0) {
       const wbTest = XLSX.read(buf, { type: 'array', dense: true, cellDates: true, sheets: 'Sheet1', cellStyles: false, cellNF: false, cellText: false, cellHTML: false });
       const r1 = wbTest.Sheets['Sheet1'] ? XLSX.utils.sheet_to_json(wbTest.Sheets['Sheet1'], { header: 1, raw: true, defval: null }) : null;
@@ -1295,10 +1306,10 @@ function getWorkerURL() {
   const lib = document.getElementById('xlsx-src').textContent;
   const code = lib + '\n;const OFD_REQUIRED=' + JSON.stringify(OFD_REQUIRED) + ',PERF_REQUIRED=' + JSON.stringify(PERF_REQUIRED) +
     ',PERF_DROP=' + JSON.stringify(PERF_DROP) + ',COD_REQUIRED=' + JSON.stringify(COD_REQUIRED) + ',COD_NEEDED=' + JSON.stringify(COD_NEEDED) +
-    ',DS_REQUIRED=' + JSON.stringify(DS_REQUIRED) + ',DSO_EXTRA=' + JSON.stringify(DSO_EXTRA) + ',FE_REQUIRED=' + JSON.stringify(FE_REQUIRED) + ',SLA_REQUIRED=' + JSON.stringify(SLA_REQUIRED) + ',SLA_BRANCHES=' + JSON.stringify(SLA_BRANCHES) + ',DSM_REQUIRED=' + JSON.stringify(DSM_REQUIRED) + ',DSM_PHASE=' + JSON.stringify(DSM_PHASE) + ',DS_MUMBAI_RE=' + DS_MUMBAI_RE.toString() + ',OFDP_REQUIRED=' + JSON.stringify(OFDP_REQUIRED) +
+    ',DS_REQUIRED=' + JSON.stringify(DS_REQUIRED) + ',DSO_EXTRA=' + JSON.stringify(DSO_EXTRA) + ',FE_REQUIRED=' + JSON.stringify(FE_REQUIRED) + ',SLA_REQUIRED=' + JSON.stringify(SLA_REQUIRED) + ',SLA_BRANCHES=' + JSON.stringify(SLA_BRANCHES) + ',DSM_REQUIRED=' + JSON.stringify(DSM_REQUIRED) + ',DSM_PHASE=' + JSON.stringify(DSM_PHASE) + ',DS_MUMBAI_RE=' + DS_MUMBAI_RE.toString() + ',OFDP_REQUIRED=' + JSON.stringify(OFDP_REQUIRED) + ',BKT_REQUIRED=' + JSON.stringify(BKT_REQUIRED) + ',BKT_CITIES=' + JSON.stringify(BKT_CITIES) +
     ';const bkey=' + bkey + ';const isY=' + isY + ';\n' +
     csvToRows + '\n' + pinNorm + '\n' + pinHub + '\n' + pinHeaderDate + '\n' + parsePinDash + '\n' + parseOfdRows + '\n' + parsePerfRows + '\n' + parseCodRows + '\n' + codParseDate + '\n' + codBucket + '\n' +
-    dsoStamp + '\n' + dsoBlank + '\n' + parseDsOfdRows + '\n' + dsBlankAgg + '\n' + dsTimeOfDay + '\n' + feSame + '\n' + parseFeRows + '\n' + parseFeDash +
+    bktBucket + '\n' + parseBktRows + '\n' + dsoStamp + '\n' + dsoBlank + '\n' + parseDsOfdRows + '\n' + dsBlankAgg + '\n' + dsTimeOfDay + '\n' + feSame + '\n' + parseFeRows + '\n' + parseFeDash +
     '\n' + slaParseTS + '\n' + slaDateOnly + '\n' + slaSecOfDay + '\n' + slaDateSlug + '\n' + slaBlank + '\n' + parseSlaRows + '\n' + parseOfdPendRows + '\n' + dsDateSlug + '\n' + parseDsRows + '\n' + dsmBlank + '\n' + parseDsMumbaiRows + '\n' + parseAny + '\n' +
     'self.onmessage=function(e){try{self.postMessage({ok:true,p:parseAny(e.data.buf,e.data.name)});}catch(err){self.postMessage({ok:false,msg:String((err&&err.message)||err)});}};';
   workerURL = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
@@ -1407,6 +1418,10 @@ async function processOne(f, rec) {
       rec.rows = p.rows; applyFeRaw(p);
       toast(f.name + ': added ' + fmtDateLong(p.date) + ' to FE Dashboard history.');
       if (!state.picked) state.report = 'fe';
+    } else if (p.kind === 'bkt') {
+      rec.rows = p.rows; applyBkt(p);
+      toast(f.name + ': FE Delivery Bucket updated (' + p.dates.length + ' day' + (p.dates.length === 1 ? '' : 's') + ', up to ' + fmtDateLong(p.dates[p.dates.length - 1]) + ').');
+      if (!state.picked) state.report = 'bkt';
     } else if (p.kind === 'fedash') {
       rec.rows = p.rows; applyFeDash(p);
       toast(f.name + ': loaded ' + Object.keys(p.days).length + ' earlier day(s) into FE Dashboard.');
@@ -1449,7 +1464,7 @@ async function addFiles(fileList) {
   }));
   if (!state.picked) {
     const first = REPORTS.find(r => hasData(r.id));
-    if (first) state.report = first.id;
+    if (first && !(state.report === 'bkt' && hasData('bkt'))) state.report = first.id;
     const z = ZONES.find(zone => zoneFile(zone)); if (z) state.sel = z;
   } else if (state.report === 'ofd' && !zoneFile(state.sel)) {
     const z = ZONES.find(zone => zoneFile(zone)); if (z) state.sel = z;
@@ -1457,7 +1472,7 @@ async function addFiles(fileList) {
   render();
 }
 
-const hasData = id => id === 'ofd' ? ZONES.some(z => zoneFile(z)) : id === 'perf' ? !!perfFile() || perfHasHistory() : id === 'cod' ? !!codFile() : id === 'ds' ? !!dsFile() || dsHasHistory() || dsmHasHistory() : id === 'dso' ? !!dsoFile() : id === 'fe' ? feHasHistory() : id === 'sla' ? !!slaFile() : id === 'ofdp' ? ofdpHasHistory() : id === 'pin' ? !!pinDashFile() || pinOfdFiles().length > 0 : false;
+const hasData = id => id === 'ofd' ? ZONES.some(z => zoneFile(z)) : id === 'perf' ? !!perfFile() || perfHasHistory() : id === 'cod' ? !!codFile() : id === 'ds' ? !!dsFile() || dsHasHistory() || dsmHasHistory() : id === 'dso' ? !!dsoFile() : id === 'bkt' ? bktHasHistory() : id === 'fe' ? feHasHistory() : id === 'sla' ? !!slaFile() : id === 'ofdp' ? ofdpHasHistory() : id === 'pin' ? !!pinDashFile() || pinOfdFiles().length > 0 : false;
 
 
 /* ==========================================================================
@@ -4277,6 +4292,207 @@ function renderPin() {
 }
 
 /* ==========================================================================
+   FE DELIVERY BUCKET  (Delhi / Mumbai / Bengaluru)
+   Reads the SUMMARY sheet of the payout file. Every FE row is put in a bucket by TOTAL DEL.
+   (the bucket column does not need to exist in the file), then counted per hub per day.
+   Under 21 deliveries is left out. Delhi ignores payout type 2 HOURS; Mumbai and Bengaluru take all.
+   Each file adds its dates to a history kept in this browser; the last 7 dates are shown.
+   ========================================================================== */
+const BKT_KEY = 'bkt-history-v1', BKT_KEEP = 7;
+const BKT_REQUIRED = ['DATE', 'FRANCHISEE', 'PAYOUT TYPE', 'TOTAL DEL.'];
+const BKT_BUCKETS = ['21-25 del', '26-30 del', '31-35 del', '> 35 del'];
+const BKT_CITIES = [
+  { id: 'Delhi', name: 'Delhi', skip: ['2 HOURS'], hubs: ['Central Hub - 908', 'Chhatarpur - 958', 'East Delhi - 931', 'Faridabad-948', 'Ghaziabad-952', 'Greater Noida-944',
+    'HUMANYUPUR HUB-945', 'Nangloi Hub - 935', 'Noida Hub - 907', 'Okhla Hub-939', 'Palam - 961', 'Salarpur Hub-946', 'Sarhaul GGN Hub-947', 'Transport Nagar - 934', 'West Hub - 906'] },
+  { id: 'Mumbai', name: 'Mumbai', skip: [], hubs: ['ANDHERI HUB', 'BORIVALI HUB', 'CBD-BELAPUR_HUB', 'CHINCHPOKLI_HUB', 'GIRGAON_HUB', 'KURLA_HUB', 'MALAD_HUB',
+    'SANPADA_HUB', 'SANTACRUZ_HUB', 'THANE_HUB', 'VIKHROLI_HUB', 'Vasai Hub'] },
+  { id: 'Bengaluru', name: 'Bengaluru', skip: [], hubs: ['Banashankari', 'Bommanahalli', 'Kamakshipallya', 'Marathahalli', 'Nagawara', 'hebbal'] }
+];
+let bktHistory = { days: {}, names: {} };   // days: iso -> { hubKey: [c21_25, c26_30, c31_35, c36plus] }
+
+// Runs inside the file-reading worker too, so it only uses its own arguments and the constants passed to the worker.
+function bktBucket(n) { return n <= 20 ? -1 : n <= 25 ? 0 : n <= 30 ? 1 : n <= 35 ? 2 : 3; }
+function parseBktRows(rows, head) {
+  const col = n => head.indexOf(n.toLowerCase());
+  const C = { date: col('DATE'), hub: col('FRANCHISEE'), pay: col('PAYOUT TYPE'), del: col('TOTAL DEL.') };
+  const S = v => (v == null ? '' : String(v).trim());
+  const hubCity = {};
+  BKT_CITIES.forEach((c, ci) => c.hubs.forEach(h => { hubCity[bkey(h)] = ci; }));
+  const days = {}, names = {}; let n = 0, used = 0;
+  for (let r = 1; r < rows.length; r++) {
+    const row = rows[r]; if (!row || !row.length) continue;
+    const d = codParseDate(row[C.date]); if (d == null) continue;
+    const iso = dsDateSlug(d); if (!days[iso]) days[iso] = {};
+    n++;
+    const name = S(row[C.hub]), key = bkey(name), ci = hubCity[key];
+    if (ci == null) continue;                                              // hub of another city: not part of these three
+    if (BKT_CITIES[ci].skip.indexOf(S(row[C.pay]).toUpperCase()) >= 0) continue;
+    const b = bktBucket(Number(row[C.del]) || 0); if (b < 0) continue;     // under 21 deliveries: not shown
+    (days[iso][key] || (days[iso][key] = [0, 0, 0, 0]))[b]++; names[key] = name; used++;
+  }
+  if (!n) throw new Error('No dates found in the DATE column of the SUMMARY sheet.');
+  return { kind: 'bkt', days, names, rows: n, used, dates: Object.keys(days).sort() };
+}
+
+function loadBkt() {
+  bktHistory = { days: {}, names: {} };
+  try { const s = JSON.parse(lsGet(nsKey(BKT_KEY)) || 'null'); if (s && s.days) bktHistory = { days: s.days, names: s.names || {} }; } catch (e) {}
+}
+function saveBkt() {
+  const keys = Object.keys(bktHistory.days).sort();
+  keys.slice(0, Math.max(0, keys.length - BKT_KEEP)).forEach(k => { delete bktHistory.days[k]; });
+  lsSet(nsKey(BKT_KEY), JSON.stringify(bktHistory));
+}
+function applyBkt(p) {
+  Object.keys(p.days).forEach(iso => { bktHistory.days[iso] = p.days[iso]; });   // same date again = replaced
+  Object.assign(bktHistory.names, p.names);
+  saveBkt();
+}
+function clearBkt() {
+  if (!window.confirm('Remove all saved FE Delivery Bucket days from this browser?')) return;
+  lsDel(nsKey(BKT_KEY)); bktHistory = { days: {}, names: {} }; render(); toast('Saved FE Delivery Bucket days cleared');
+}
+const bktHasHistory = () => Object.keys(bktHistory.days).length > 0;
+const bktLastDays = n => Object.keys(bktHistory.days).sort().slice(-n);
+
+function computeBkt(cityId) {
+  const city = BKT_CITIES.find(c => c.id === cityId);
+  if (!city || !bktHasHistory()) return null;
+  const dates = bktLastDays(BKT_KEEP), n = dates.length;
+  const cityKeys = new Set(city.hubs.map(bkey)), keys = new Set();
+  dates.forEach(d => Object.keys(bktHistory.days[d]).forEach(k => { if (cityKeys.has(k)) keys.add(k); }));
+  const nameOf = k => bktHistory.names[k] || k;
+  const cnt = (k, d, b) => { const h = bktHistory.days[d][k]; return h ? h[b] : 0; };
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  const block = bs => {
+    const sections = bs.map(b => {
+      const rows = Array.from(keys).map(k => { const vals = dates.map(d => cnt(k, d, b)); return { name: nameOf(k), vals, tot: sum(vals) }; })
+        .filter(r => r.tot > 0).sort((a, c) => c.tot - a.tot || a.name.localeCompare(c.name, undefined, { sensitivity: 'base', numeric: true }));
+      const vals = dates.map((d, i) => sum(rows.map(r => r.vals[i])));
+      return { label: BKT_BUCKETS[b], vals, tot: sum(vals), rows };
+    });
+    const gv = dates.map((d, i) => sum(sections.map(s => s.vals[i])));
+    return { sections, grand: { vals: gv, tot: sum(gv) } };
+  };
+  return {
+    city: city.name, id: city.id, dates, n, short: n < BKT_KEEP, labels: dates.map(fmtDay),
+    latest: n ? fmtDateLong(dates[n - 1]) : '', latestIso: n ? dates[n - 1] : '',
+    left: block([0, 1]), right: block([2, 3])
+  };
+}
+
+function bktTableHTML(b, d) {
+  const cells = v => v.map(x => '<td>' + (x ? fmtInt(x) : '') + '</td>').join('');
+  let h = '<table class="grid" style="min-width:0"><thead><tr><th class="nm">Row Labels</th>' + d.labels.map(l => '<th>' + esc(l) + '</th>').join('') + '<th>Grand Total</th></tr></thead><tbody>';
+  b.sections.forEach(s => {
+    h += '<tr class="mgr"><td class="nm">' + esc(s.label) + '</td>' + cells(s.vals) + '<td>' + fmtInt(s.tot) + '</td></tr>';
+    s.rows.forEach(r => { h += '<tr><td class="nm" style="padding-left:22px">' + esc(r.name) + '</td>' + cells(r.vals) + '<td><b>' + fmtInt(r.tot) + '</b></td></tr>'; });
+  });
+  return h + '<tr class="tot"><td class="nm" style="background:#D9E1F2">Grand Total</td>' + b.grand.vals.map(x => '<td style="background:#D9E1F2">' + (x ? fmtInt(x) : '') + '</td>').join('') + '<td style="background:#D9E1F2">' + fmtInt(b.grand.tot) + '</td></tr></tbody></table>';
+}
+
+function renderBkt() {
+  const host = $('#results');
+  if (!bktHasHistory()) {
+    host.innerHTML = '<div class="panel"><div class="empty"><b>No FE Delivery Bucket data yet</b>Drop the payout file (the one with the SUMMARY sheet). Delhi, Mumbai and Bengaluru tables are made from it automatically.</div></div>';
+    return;
+  }
+  if (!BKT_CITIES.some(c => c.id === state.bktTab)) state.bktTab = BKT_CITIES[0].id;
+  const d = computeBkt(state.bktTab), anyShare = canShareFiles(), ids = BKT_CITIES.map(c => c.id);
+  let html = '<div class="bar"><button class="btn primary" id="dlBkAll">Save all 3 images</button>' +
+    (anyShare ? '<button class="btn" id="shBkAll">Share all 3&hellip;</button>' : '') +
+    '<button class="link" id="clrBk">Clear saved days</button><span class="sp"></span>' +
+    '<label class="chk"><input type="checkbox" id="optTitle"' + (state.showTitle ? ' checked' : '') + '> Add title and date on images</label></div>';
+  html += '<div class="slots" aria-label="Cities" style="margin-bottom:14px">' + BKT_CITIES.map(c => {
+    const x = computeBkt(c.id), hubs = new Set();
+    x.left.sections.concat(x.right.sections).forEach(s => s.rows.forEach(r => hubs.add(r.name)));
+    return '<button type="button" class="slot filled' + (state.bktTab === c.id ? ' sel' : '') + '" data-bkttab="' + c.id + '" tabindex="0"><span class="zn">' + esc(c.name) + '</span><span class="st">' + hubs.size + ' hub' + (hubs.size === 1 ? '' : 's') + ' &middot; ' + fmtInt(x.left.grand.tot + x.right.grand.tot) + ' FE-days</span><span class="fn">Data up to ' + esc(x.latest) + '</span></button>';
+  }).join('') + '</div>';
+  html += '<section class="panel" aria-label="' + esc(d.city) + ' delivery bucket"><div class="phead"><h2>' + esc(d.city) + ' &ndash; FE Delivery Bucket<span class="meta">' + d.n + ' day' + (d.n === 1 ? '' : 's') + ', up to ' + esc(d.latest) + '</span></h2>' +
+    '<div class="pact"><button class="btn small" id="dlBkPng">Save image</button><button class="btn small" id="cpBkPng">Copy image</button>' + (anyShare ? '<button class="btn small" id="shBkPng">Share&hellip;</button>' : '') + '</div></div>';
+  if (d.short) html += '<p class="note" style="margin:8px 16px">Only ' + d.n + ' day' + (d.n === 1 ? '' : 's') + ' loaded so far (the table shows up to ' + BKT_KEEP + '). Each new file adds its dates.</p>';
+  html += '<div class="scroller" style="display:flex;gap:18px;align-items:flex-start;padding:12px 16px"><div style="flex:none">' + bktTableHTML(d.left, d) + '</div><div style="flex:none">' + bktTableHTML(d.right, d) + '</div></div>' +
+    '<p class="note">Counts are FEs per hub per day. Hubs are sorted by highest total in each bucket. Under 21 deliveries is not shown' + (state.bktTab === 'Delhi' ? '; payout type 2 HOURS is left out for Delhi' : '') + '.</p></section>';
+  host.innerHTML = html;
+  $('#dlBkAll').onclick = () => saveBktImages(ids);
+  if ($('#shBkAll')) $('#shBkAll').onclick = () => shareBktImages(ids);
+  $('#clrBk').onclick = clearBkt;
+  $('#dlBkPng').onclick = () => saveBktImages([state.bktTab]);
+  $('#cpBkPng').onclick = () => copyBktImage(state.bktTab);
+  if ($('#shBkPng')) $('#shBkPng').onclick = () => shareBktImages([state.bktTab]);
+  $('#optTitle').onchange = e => { state.showTitle = e.target.checked; };
+  host.querySelectorAll('[data-bkttab]').forEach(b => b.onclick = () => { state.bktTab = b.dataset.bkttab; render(); });
+}
+
+/* ---- image: both blocks side by side, like the two pivots on the sheet ---- */
+function drawBkt(d, withTitle) {
+  const S = 3, pad = 14, rowH = 26, hdrH = 32, colW = 52, gtW = 76, gap = 28, n = d.dates.length, HDR = '#D9E1F2', SEC = '#EDEFF4';
+  const F = '"Segoe UI", Arial, Helvetica, sans-serif';
+  const mc = document.createElement('canvas').getContext('2d'); mc.font = 'bold 13px ' + F;
+  let w0 = 120;
+  [d.left, d.right].forEach(b => b.sections.forEach(s => {
+    w0 = Math.max(w0, Math.ceil(mc.measureText(s.label).width) + 22);
+    s.rows.forEach(r => { w0 = Math.max(w0, Math.ceil(mc.measureText(r.name).width) + 38); });
+  }));
+  const blockW = w0 + colW * n + gtW, count = b => b.sections.reduce((a, s) => a + 1 + s.rows.length, 0) + 1;
+  const W = pad * 2 + blockW * 2 + gap, H = pad * 2 + (withTitle ? 34 : 0) + hdrH + rowH * Math.max(count(d.left), count(d.right));
+  const cv = document.createElement('canvas'); cv.width = W * S; cv.height = H * S;
+  const ctx = cv.getContext('2d'); ctx.scale(S, S);
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.textBaseline = 'middle';
+  const box = (x, y, w, h, fill) => { if (fill) { ctx.fillStyle = fill; ctx.fillRect(x, y, w, h); } ctx.strokeStyle = '#8A9199'; ctx.lineWidth = 1; ctx.strokeRect(x + .5, y + .5, w - 1, h - 1); };
+  let y0 = pad;
+  if (withTitle) {
+    ctx.fillStyle = '#141D26'; ctx.font = 'bold 18px ' + F; ctx.textAlign = 'left'; ctx.fillText('FE Delivery Bucket \u2013 ' + d.city, pad, y0 + 15);
+    ctx.fillStyle = '#5B6773'; ctx.font = '12px ' + F; ctx.textAlign = 'right'; ctx.fillText('Data up to ' + d.latest, W - pad, y0 + 16);
+    y0 += 34;
+  }
+  const drawBlock = (b, x0) => {
+    let y = y0;
+    ctx.font = 'bold 12px ' + F; ctx.fillStyle = '#000';
+    box(x0, y, w0, hdrH, HDR); ctx.textAlign = 'left'; ctx.fillStyle = '#000'; ctx.fillText('Row Labels', x0 + 8, y + hdrH / 2 + 1);
+    ctx.textAlign = 'center';
+    d.labels.forEach((l, i) => { const x = x0 + w0 + colW * i; box(x, y, colW, hdrH, HDR); ctx.fillStyle = '#000'; ctx.fillText(l, x + colW / 2, y + hdrH / 2 + 1); });
+    box(x0 + w0 + colW * n, y, gtW, hdrH, HDR); ctx.fillStyle = '#000'; ctx.fillText('Grand Total', x0 + w0 + colW * n + gtW / 2, y + hdrH / 2 + 1);
+    y += hdrH;
+    const row = (label, vals, tot, bold, fill, indent) => {
+      ctx.font = (bold ? 'bold ' : '') + '13px ' + F;
+      box(x0, y, w0, rowH, fill); ctx.fillStyle = '#000'; ctx.textAlign = 'left'; ctx.fillText(label, x0 + (indent ? 20 : 8), y + rowH / 2 + 1);
+      ctx.textAlign = 'center';
+      vals.forEach((v, i) => { const x = x0 + w0 + colW * i; box(x, y, colW, rowH, fill); if (v) { ctx.fillStyle = '#000'; ctx.fillText(fmtInt(v), x + colW / 2, y + rowH / 2 + 1); } });
+      const gx = x0 + w0 + colW * n; box(gx, y, gtW, rowH, fill);
+      ctx.font = 'bold 13px ' + F; ctx.fillStyle = '#000'; ctx.fillText(fmtInt(tot), gx + gtW / 2, y + rowH / 2 + 1);
+      y += rowH;
+    };
+    b.sections.forEach(s => { row(s.label, s.vals, s.tot, true, SEC, false); s.rows.forEach(r => row(r.name, r.vals, r.tot, false, null, true)); });
+    row('Grand Total', b.grand.vals, b.grand.tot, true, HDR, false);
+  };
+  drawBlock(d.left, pad); drawBlock(d.right, pad + blockW + gap);
+  return cv;
+}
+const bktFileName = (d, ext) => 'FE_Bucket_' + d.city + '_' + d.latestIso + '.' + ext;
+function bktBlob(id) {
+  const d = computeBkt(id);
+  return new Promise((res, rej) => drawBkt(d, state.showTitle).toBlob(b => b ? res({ blob: b, name: bktFileName(d, 'png') }) : rej(new Error('Image failed')), 'image/png'));
+}
+async function saveBktImages(ids) {
+  try { for (const id of ids) { const r = await bktBlob(id); saveBlob(r.blob, r.name); await new Promise(z => setTimeout(z, 250)); } toast(ids.length > 1 ? 'Saved ' + ids.length + ' images' : 'Saved image'); }
+  catch (e) { toast('Could not save the image', true); }
+}
+async function copyBktImage(id) {
+  try {
+    if (!(navigator.clipboard && window.ClipboardItem)) throw new Error('Copy is not supported here. Use Save image instead.');
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': bktBlob(id).then(r => r.blob) })]);
+    toast('Image copied. Paste it into WhatsApp.');
+  } catch (e) { toast(e.message && /supported/.test(e.message) ? e.message : 'Could not copy. Use Save image instead.', true); }
+}
+async function shareBktImages(ids) {
+  try {
+    const files = []; for (const id of ids) { const r = await bktBlob(id); files.push(new File([r.blob], r.name, { type: 'image/png' })); }
+    await navigator.share({ files, title: 'FE Delivery Bucket' });
+  } catch (e) { if (e.name !== 'AbortError') toast('Sharing was not possible. Use Save image instead.', true); }
+}
+
+/* ==========================================================================
    TOP-LEVEL RENDER
    ========================================================================== */
 function render() {
@@ -4284,11 +4500,11 @@ function render() {
   if (state.report === 'ofd') { renderSlots(); renderHint(); renderFix(); renderOfd(); }
   else {
     $('#slots').innerHTML = ''; $('#hint').innerHTML = ''; $('#fix').innerHTML = '';
-    state.report === 'perf' ? renderPerf() : state.report === 'cod' ? renderCod() : state.report === 'dso' ? renderDso() : state.report === 'fe' ? renderFe() : state.report === 'sla' ? renderSla() : state.report === 'ofdp' ? renderOfdp() : state.report === 'pin' ? renderPin() : renderDs();
+    state.report === 'perf' ? renderPerf() : state.report === 'cod' ? renderCod() : state.report === 'dso' ? renderDso() : state.report === 'bkt' ? renderBkt() : state.report === 'fe' ? renderFe() : state.report === 'sla' ? renderSla() : state.report === 'ofdp' ? renderOfdp() : state.report === 'pin' ? renderPin() : renderDs();
   }
   const rs = $('#foot-reset');
   const which = state.report === 'ofd' ? 'OFD branch' : state.report === 'perf' ? 'Daily performance' : state.report === 'cod' ? 'COD Pendency' : state.report === 'dso' ? 'DS OFD' : state.report === 'fe' ? 'FE Dashboard' : state.report === 'sla' ? 'SLA/FASR/OFD' : state.report === 'ofdp' ? 'OFD Done/Report Pending' : state.report === 'pin' ? 'Pincode dashboard' : 'DS Performance';
-  const canForget = state.report !== 'sla' && state.report !== 'pin';
+  const canForget = state.report !== 'sla' && state.report !== 'pin' && state.report !== 'bkt';
   rs.innerHTML = '<button class="link" id="pubSettings">Publish settings</button>' + (canForget ? ' &nbsp; <button class="link" id="resetChoices">Forget saved ' + which + ' choices</button>' : '') +
     (state.report === 'ds' ? ' &nbsp; <button class="link" id="resetMumbai">Forget saved Mumbai data only</button>' : '') +
     (storageOK ? '' : ' <span>(this browser is not allowing saved settings)</span>');
@@ -4708,6 +4924,7 @@ loadCod();
 loadDs();
 loadDso();
 loadFe();
+loadBkt();
 loadOfdp();
 loadOfdpChoices();
 loadPub();
