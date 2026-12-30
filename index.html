@@ -319,6 +319,8 @@ const DSM_LABELS = ['Total Load', 'SLA', 'PPD FASR', 'COD FASR', 'Del+VC'];
 const DSM_WINDOW = 10;     // dates shown in the image and on screen
 const DSM_HKEY = 'dsmHistory';
 const DS_PCT = [1, 2, 3, 4];
+const DS_FR_PCT = [1, 2, 3, 4, 5];   // franchisee tables: 5 = DEL COM % (Delhi NCR only)
+function dsLabels(zone) { return zone === 'Delhi NCR' ? DS_LABELS.concat('DEL COM %') : DS_LABELS; }
 const DS_COL_W = [72, 68, 78, 60, 64];
 const DSO_EXTRA = ['STATUS', 'PACKED', 'OFD', 'ATTEMPT COMPLIANCE', 'EDD TIME'];
 const FE_REQUIRED = ['DATE', 'DELIVERY CENTRE', 'PAYOUT TYPE', 'ALLOCATED ROUTE', 'ACTUAL ROUTE', 'TOTAL DELIVERY', 'OUT OF TAT DELIVERY'];
@@ -701,7 +703,8 @@ function parseDsRows(rows, head) {
     fa: col('FIRST ATTEMPT'), faDate: col('FIRST ATTEMPT DATE'), faTime: col('FIRST ATTEMPT TIME'),
     sda: col('SAME DAY ATTEMPT'), deliv: col('DELIVERED'), delDate: col('DELIVERED DATE'), undel: col('UNDELIVERED TYPE'),
     ordDate: col('CALCULATED ORDER DATE'), ordTime: col('CALCULATED ORDER TIME'), eddDate: col('EDD DATE'),
-    tatType: col('TAT TYPE'), hrs: col('HRS'), comp: col('ATTEMPT COMPLIANCE')
+    tatType: col('TAT TYPE'), hrs: col('HRS'), comp: col('ATTEMPT COMPLIANCE'),
+    delComp: ['DELIVERY COMPLIANCE', 'DEL COMPLIANCE', 'DELIVERED COMPLIANCE'].map(col).find(i => i >= 0)
   };
   const S = v => (v == null ? '' : String(v).trim());
 
@@ -766,6 +769,7 @@ function parseDsRows(rows, head) {
       if (sdaYes) agg.sameDay++;
       if (delOrVC) agg.delivVC++;      // Del+VC: delivered or VC at any time, out of ALL orders
       if (faYes) { agg.attempt++; if (delOnFa) agg.deliv++; }
+      if (C.delComp != null) agg.delComp = (agg.delComp || 0) + (S(row[C.delComp]).toUpperCase() === 'YES' ? 1 : 0);   // Yes out of all orders (No and Pending count in the total)
     };
     bump(a.overall, inTat);
     if (S(row[C.cutoff]) === 'Before cut-off') bump(a.before, inTat);
@@ -2988,11 +2992,12 @@ function dsSetChoice(key, val) { dsChoices[key] = val; saveDsChoices(); render()
 /* ---- metrics (SOP \u00a74) ---- */
 function dsMetricsFrom(agg) {
   if (!agg) return null;
-  return [agg.total, safeDiv(agg.inTat, agg.total), safeDiv(agg.sameDay, agg.total), safeDiv(agg.deliv, agg.attempt), safeDiv(agg.delivVC, agg.total)];
+  return [agg.total, safeDiv(agg.inTat, agg.total), safeDiv(agg.sameDay, agg.total), safeDiv(agg.deliv, agg.attempt), safeDiv(agg.delivVC, agg.total), agg.delComp == null ? null : safeDiv(agg.delComp, agg.total)];
 }
 function dsSumAgg(list) {
   const t = { total: 0, inTat: 0, sameDay: 0, attempt: 0, deliv: 0, delivVC: 0 };
-  list.forEach(a => { if (!a) return; Object.keys(t).forEach(k => t[k] += a[k] || 0); });
+  const keys = Object.keys(t);
+  list.forEach(a => { if (!a) return; keys.forEach(k => t[k] += a[k] || 0); if (a.delComp != null) t.delComp = (t.delComp || 0) + a.delComp; });
   return t;
 }
 function dsDay(zone, date) {
@@ -3016,7 +3021,7 @@ function dsDay(zone, date) {
 function dsScales(rows, which) {
   if (rows.length < 2) return null;
   const out = {};
-  DS_PCT.forEach(c => {
+  DS_FR_PCT.forEach(c => {
     const v = rows.map(r => r[which] && r[which][c]).filter(x => x != null).sort((a, b) => a - b);
     if (v.length < 2) return;
     const pos = (v.length - 1) * 0.5, lo = Math.floor(pos), hi = Math.ceil(pos);
@@ -3024,7 +3029,7 @@ function dsScales(rows, which) {
   });
   return out;
 }
-function dsFmtCell(i, v) { return v == null ? '\u2013' : (DS_PCT.includes(i) ? fmtPct(v) : fmtInt(v)); }
+function dsFmtCell(i, v) { return v == null ? '\u2013' : (DS_FR_PCT.includes(i) ? fmtPct(v) : fmtInt(v)); }
 
 /* ==========================================================================
    SCREEN
@@ -3034,15 +3039,16 @@ function dsMultiTable(zone, dates, opts) {
   const days = opts.days || dates.map(d => dsDay(zone, d));
   const scales = days.map(d => d ? { before: dsScales(d.rows, 'before'), overall: dsScales(d.rows, 'overall') } : null);
   const freshKeys = opts.static ? new Set() : new Set(dsFreshKeys());
+  const labels = dsLabels(zone), n = labels.length;
   let h = '<div class="scroller"><table class="grid"><thead><tr><th class="nm" rowspan="3">FRANCHISEE</th>' +
-    dates.map(dt => '<th colspan="10">' + esc(fmtDateLong(dt)) + '</th>').join('') + '</tr><tr>' +
-    dates.map(() => '<th colspan="5">BEFORE CUTOFF</th><th colspan="5">OVERALL (Before + After Cutoff)</th>').join('') + '</tr><tr>' +
-    dates.map(() => DS_LABELS.map(l => '<th>' + esc(l) + '</th>').join('') + DS_LABELS.map(l => '<th>' + esc(l) + '</th>').join('')).join('') +
+    dates.map(dt => '<th colspan="' + n * 2 + '">' + esc(fmtDateLong(dt)) + '</th>').join('') + '</tr><tr>' +
+    dates.map(() => '<th colspan="' + n + '">BEFORE CUTOFF</th><th colspan="' + n + '">OVERALL (Before + After Cutoff)</th>').join('') + '</tr><tr>' +
+    dates.map(() => labels.map(l => '<th>' + esc(l) + '</th>').join('') + labels.map(l => '<th>' + esc(l) + '</th>').join('')).join('') +
     '</tr></thead><tbody>';
-  const dataCells = (di, arr, which) => DS_LABELS.map((_, i) => {
+  const dataCells = (di, arr, which) => labels.map((_, i) => {
     const v = arr ? arr[i] : null;
     const sc = scales[di] && scales[di][which];
-    const bg = sc && DS_PCT.includes(i) ? scaleColorPerf(v, sc[i]) : null;
+    const bg = sc && DS_FR_PCT.includes(i) ? scaleColorPerf(v, sc[i]) : null;
     return '<td' + (bg ? ' style="background:' + bg + '"' : '') + '>' + dsFmtCell(i, v) + '</td>';
   }).join('');
   const allKeys = new Map();
@@ -3130,11 +3136,11 @@ function drawDsAll(dates, withTitle, zonesDataOverride) {
   const mc = document.createElement('canvas').getContext('2d'); mc.font = '13px Arial, Helvetica, sans-serif';
   let w0 = 190;
   zonesData.forEach(zd => zd.day.forEach(d => { if (d) d.rows.forEach(r => { w0 = Math.max(w0, Math.ceil(mc.measureText(r.name).width) + 24); }); }));
-  const blockW = colW * 10, tableW = w0 + blockW * dates.length, headTotal = headH[0] + headH[1] + headH[2];
+  const maxW = w0 + colW * 2 * Math.max(...zonesData.map(zd => dsLabels(zd.zone).length)) * dates.length, headTotal = headH[0] + headH[1] + headH[2];
   let H = pad * 2 + (withTitle ? 30 : 0);
   const rowsCount = zonesData.map(zd => { const allKeys = new Set(); zd.day.forEach(d => { if (d) d.rows.forEach(r => allKeys.add(r.key)); }); return allKeys.size; });
   zonesData.forEach((zd, zi) => { H += zoneBandH + headTotal + rowH * (rowsCount[zi] + 1) + gap; });
-  const W = tableW + pad * 2;
+  const W = maxW + pad * 2;
 
   const cv = document.createElement('canvas'); cv.width = W * S; cv.height = H * S;
   const ctx = cv.getContext('2d'); ctx.scale(S, S);
@@ -3151,6 +3157,7 @@ function drawDsAll(dates, withTitle, zonesDataOverride) {
   }
 
   zonesData.forEach(zd => {
+    const labels = dsLabels(zd.zone), n = labels.length, blockW = colW * n * 2, tableW = w0 + blockW * dates.length;
     cellBox(pad, y, tableW, zoneBandH, '#31424F');
     ctx.fillStyle = '#fff'; ctx.font = 'bold 15px Arial, Helvetica, sans-serif'; ctx.textAlign = 'center';
     ctx.fillText(zd.zone, pad + tableW / 2, y + zoneBandH / 2 + 1);
@@ -3163,11 +3170,11 @@ function drawDsAll(dates, withTitle, zonesDataOverride) {
     dates.forEach(dt => { cellBox(x, y, blockW, headH[0], '#D9E1F2'); ctx.fillStyle = '#000'; ctx.fillText(fmtDateLong(dt), x + blockW / 2, y + headH[0] / 2 + 1); x += blockW; });
     let y1 = y + headH[0]; x = pad + w0;
     dates.forEach(() => {
-      cellBox(x, y1, colW * 5, headH[1], '#D9E1F2'); ctx.fillStyle = '#000'; ctx.fillText('BEFORE CUTOFF', x + colW * 2.5, y1 + headH[1] / 2 + 1); x += colW * 5;
-      cellBox(x, y1, colW * 5, headH[1], '#D9E1F2'); ctx.fillText('OVERALL', x + colW * 2.5, y1 + headH[1] / 2 + 1); x += colW * 5;
+      cellBox(x, y1, colW * n, headH[1], '#D9E1F2'); ctx.fillStyle = '#000'; ctx.fillText('BEFORE CUTOFF', x + colW * n / 2, y1 + headH[1] / 2 + 1); x += colW * n;
+      cellBox(x, y1, colW * n, headH[1], '#D9E1F2'); ctx.fillStyle = '#000'; ctx.fillText('OVERALL', x + colW * n / 2, y1 + headH[1] / 2 + 1); x += colW * n;
     });
     let y2 = y1 + headH[1]; x = pad + w0;
-    dates.forEach(() => { [0, 1].forEach(() => DS_LABELS.forEach(l => {
+    dates.forEach(() => { [0, 1].forEach(() => labels.forEach(l => {
       cellBox(x, y2, colW, headH[2], '#D9E1F2'); ctx.fillStyle = '#000';
       const lines = wrapLines(ctx, l, colW - 6), lh = 11, top = y2 + headH[2] / 2 - (lines.length * lh) / 2 + lh / 2;
       lines.forEach((ln, j) => ctx.fillText(ln, x + colW / 2, top + j * lh));
@@ -3188,10 +3195,10 @@ function drawDsAll(dates, withTitle, zonesDataOverride) {
         const pair = getPair(di);
         ['before', 'overall'].forEach(which => {
           const arr = pair ? pair[which] : null;
-          DS_LABELS.forEach((_, i) => {
+          labels.forEach((_, i) => {
             const v = arr ? arr[i] : null;
             const sc = scales[di] && scales[di][which];
-            const bg = fill || (sc && DS_PCT.includes(i) ? scaleColorPerf(v, sc[i]) : null);
+            const bg = fill || (sc && DS_FR_PCT.includes(i) ? scaleColorPerf(v, sc[i]) : null);
             cellBox(xx, y, colW, rowH, bg);
             ctx.fillStyle = '#000'; ctx.font = (bold ? 'bold ' : '') + '12px Arial, Helvetica, sans-serif'; ctx.textAlign = 'center';
             ctx.fillText(dsFmtCell(i, v), xx + colW / 2, y + rowH / 2 + 1);
@@ -3253,6 +3260,7 @@ async function downloadDsExcel() {
       if (!dates.length || !dsZoneHasRows(zone, dates)) return;
       const ws = wb.addWorksheet(zone, { views: [{ state: 'frozen', xSplit: 1, ySplit: 3 }] });
       ws.getColumn(1).width = 30;
+      const labels = dsLabels(zone), n = labels.length;
       const allKeys = new Map();
       dates.forEach(dt => { const d = dsDay(zone, dt); if (d) d.rows.forEach(r => allKeys.set(r.key, r.name)); });
       const names = Array.from(allKeys.entries()).sort((a, b) => a[1].localeCompare(b[1]));
@@ -3264,17 +3272,17 @@ async function downloadDsExcel() {
       let col = 2;
       dates.forEach(date => {
         const d = dsDay(zone, date);
-        ws.mergeCells(1, col, 1, col + 9);
+        ws.mergeCells(1, col, 1, col + n * 2 - 1);
         const hc = ws.getCell(1, col); hc.value = fmtDateLong(date); hc.font = { bold: true }; hc.alignment = { horizontal: 'center' };
         hc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
-        ws.mergeCells(2, col, 2, col + 4); ws.mergeCells(2, col + 5, 2, col + 9);
+        ws.mergeCells(2, col, 2, col + n - 1); ws.mergeCells(2, col + n, 2, col + n * 2 - 1);
         const bc = ws.getCell(2, col); bc.value = 'BEFORE CUTOFF'; bc.font = { bold: true }; bc.alignment = { horizontal: 'center' }; bc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
-        const oc = ws.getCell(2, col + 5); oc.value = 'OVERALL'; oc.font = { bold: true }; oc.alignment = { horizontal: 'center' }; oc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
-        [0, 1].forEach(half => DS_LABELS.forEach((l, i) => { const c = ws.getCell(3, col + half * 5 + i); c.value = l; c.font = { bold: true, size: 10 }; c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } }; c.border = border; }));
+        const oc = ws.getCell(2, col + n); oc.value = 'OVERALL'; oc.font = { bold: true }; oc.alignment = { horizontal: 'center' }; oc.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
+        [0, 1].forEach(half => labels.forEach((l, i) => { const c = ws.getCell(3, col + half * n + i); c.value = l; c.font = { bold: true, size: 10 }; c.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } }; c.border = border; }));
         const writeRow = (rr, before, overall, bold, fill) => {
-          [before, overall].forEach((arr, half) => DS_LABELS.forEach((_, i) => {
-            const v = arr ? arr[i] : null; const c = ws.getCell(rr, col + half * 5 + i);
-            c.value = v == null ? null : v; c.numFmt = DS_PCT.includes(i) ? '0%' : '#,##0'; c.border = border;
+          [before, overall].forEach((arr, half) => labels.forEach((_, i) => {
+            const v = arr ? arr[i] : null; const c = ws.getCell(rr, col + half * n + i);
+            c.value = v == null ? null : v; c.numFmt = DS_FR_PCT.includes(i) ? '0%' : '#,##0'; c.border = border;
             if (bold) c.font = { bold: true };
             if (fill) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: fill } };
           }));
@@ -3282,12 +3290,12 @@ async function downloadDsExcel() {
         if (d) d.rows.forEach(row => writeRow(rowOf[row.key], row.before, row.overall, false, null));
         writeRow(gtRow, d ? d.totalBefore : null, d ? d.totalOverall : null, true, 'FFF2F2F2');
         if (last >= 5) {
-          [0, 1].forEach(half => DS_PCT.forEach(i => {
-            const L = openpyxlCol(col + half * 5 + i);
+          [0, 1].forEach(half => DS_FR_PCT.forEach(i => {
+            const L = openpyxlCol(col + half * n + i);
             ws.addConditionalFormatting({ ref: L + '4:' + L + last, rules: [{ type: 'colorScale', priority: 1, cfvo: [{ type: 'min' }, { type: 'percentile', value: 50 }, { type: 'max' }], color: [{ argb: 'FFF8696B' }, { argb: 'FFFFEB84' }, { argb: 'FF63BE7B' }] }] });
           }));
         }
-        col += 10;
+        col += n * 2;
       });
     });
     const buf = await wb.xlsx.writeBuffer();
@@ -4668,12 +4676,12 @@ function buildReportHTML() {
     ',PERF_LABELS=' + JSON.stringify(PERF_LABELS) + ',PERF_PCT=' + JSON.stringify(PERF_PCT) + ',PERF_COL_W=' + JSON.stringify(PERF_COL_W) +
     ',RED=' + JSON.stringify(RED) + ',YEL=' + JSON.stringify(YEL) + ',GRN=' + JSON.stringify(GRN) +
     ',COD_LABELS=' + JSON.stringify(COD_LABELS) + ',COD_GROUPS=' + JSON.stringify(COD_GROUPS) + ',COD_COL_W=' + JSON.stringify(COD_COL_W) +
-    ',DS_LABELS=' + JSON.stringify(DS_LABELS) + ',DS_PCT=' + JSON.stringify(DS_PCT) + ',DSM_LABELS=' + JSON.stringify(DSM_LABELS) +
+    ',DS_LABELS=' + JSON.stringify(DS_LABELS) + ',DS_PCT=' + JSON.stringify(DS_PCT) + ',DS_FR_PCT=' + JSON.stringify(DS_FR_PCT) + ',DSM_LABELS=' + JSON.stringify(DSM_LABELS) +
     ',DSO_HEAD=' + JSON.stringify(DSO_HEAD) + ',DSO_PCTV=' + JSON.stringify(DSO_PCTV) + ',DSO_COL_W=' + JSON.stringify(DSO_COL_W) +
     ',SLA_W=' + JSON.stringify(SLA_W) + ';' +
     'const MON=' + JSON.stringify(MON) + ';const fmtInt=' + fmtInt + ';const fmtPct=' + fmtPct + ';const fmtDateLong=' + fmtDateLong + ';' +
     'var DATA=' + jsonForScript(runtimeData) + ';const stampText=function(){return DATA.stamp};\n' +
-    [wrapLines, scaleColor, scaleColorPerf, fmtCell, drawZone, perfScales, perfFmtCell, drawPerfDay, codFmtCell, drawCod, dsScales, dsFmtCell, drawDsAll, dsmFmt, drawDsm, dsoFmt, drawDso, feFmt, drawFe, slaScale, slaFmt, slaDayLabel, slaBg, drawSla, ofdpPct, drawOfdp].join('\n');
+    [wrapLines, scaleColor, scaleColorPerf, fmtCell, drawZone, perfScales, perfFmtCell, drawPerfDay, codFmtCell, drawCod, dsLabels, dsScales, dsFmtCell, drawDsAll, dsmFmt, drawDsm, dsoFmt, drawDso, feFmt, drawFe, slaScale, slaFmt, slaDayLabel, slaBg, drawSla, ofdpPct, drawOfdp].join('\n');
 
   const uiSrc = '(function(){' +
     'var rt=[].slice.call(document.querySelectorAll("[data-rtab]")),rs=[].slice.call(document.querySelectorAll(".rsec"));' +
